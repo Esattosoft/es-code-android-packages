@@ -1,0 +1,129 @@
+name: Build Android graphics packs
+
+on:
+  push:
+    branches: [main]
+    paths:
+      - '.github/workflows/graphics.yml'
+      - 'scripts/**'
+      - '**/*.gradle'
+      - 'app/src/main/AndroidManifest.xml'
+  workflow_dispatch:
+
+permissions:
+  contents: write
+
+concurrency:
+  group: graphics-v32
+
+jobs:
+  graphics:
+    runs-on: ubuntu-latest
+    timeout-minutes: 30
+    steps:
+      - name: Check whether this version is published
+        id: release
+        env:
+          GH_TOKEN: ${{ github.token }}
+        run: |
+          status="$(curl --silent --show-error --output "$RUNNER_TEMP/release.json" --write-out '%{http_code}' \
+            -H "Authorization: Bearer $GH_TOKEN" \
+            "$GITHUB_API_URL/repos/$GITHUB_REPOSITORY/releases/tags/graphics-v32")"
+          case "$status" in
+            200) echo "exists=true" >> "$GITHUB_OUTPUT" ;;
+            404) echo "exists=false" >> "$GITHUB_OUTPUT" ;;
+            *) echo "Unexpected GitHub release status: $status"; exit 1 ;;
+          esac
+      - uses: actions/checkout@v4
+        if: steps.release.outputs.exists == 'false'
+        with:
+          persist-credentials: false
+      - uses: actions/checkout@v4
+        if: steps.release.outputs.exists == 'false'
+        with:
+          repository: libsdl-org/SDL
+          ref: 5d249570393f7a37e037abf22cd6012a4cc56a71
+          path: build/upstream-sdl
+          persist-credentials: false
+      - uses: actions/checkout@v4
+        if: steps.release.outputs.exists == 'false'
+        with:
+          repository: pygame/pygame
+          ref: b92c0da9d1b5eba6c813138790fc1ab6cea0252c
+          path: build/upstream-pygame
+          persist-credentials: false
+      - uses: actions/checkout@v4
+        if: steps.release.outputs.exists == 'false'
+        with:
+          repository: python/cpython
+          ref: 1cbe481834751b0125e006042ffbd8cd5eaec8a8
+          path: build/upstream-cpython
+          persist-credentials: false
+      - uses: actions/checkout@v4
+        if: steps.release.outputs.exists == 'false'
+        with:
+          repository: libsdl-org/SDL_ttf
+          ref: 2a891473eaf05ba1707a4b7913e6c4db7de7458a
+          path: build/upstream-sdl-ttf
+          persist-credentials: false
+      - name: Fetch pinned FreeType source
+        if: steps.release.outputs.exists == 'false'
+        run: git -C build/upstream-sdl-ttf submodule update --init external/freetype
+      - uses: actions/setup-python@v5
+        if: steps.release.outputs.exists == 'false'
+        with:
+          python-version: '3.13'
+      - uses: android-actions/setup-android@v4
+        if: steps.release.outputs.exists == 'false'
+      - name: Install Lite Android toolchain
+        if: steps.release.outputs.exists == 'false'
+        run: sdkmanager "platforms;android-35" "ndk;27.2.12479018" "cmake;3.22.1"
+      - name: Compile and verify Android SDL2
+        if: steps.release.outputs.exists == 'false'
+        run: bash scripts/build_lite_sdl_android.sh build/upstream-sdl build/lite-sdl build/upstream-sdl-ttf
+      - uses: actions/setup-java@v4
+        if: steps.release.outputs.exists == 'false'
+        with:
+          distribution: temurin
+          java-version: '17'
+      - name: Remove unused upstream SDL Gradle wrapper
+        if: steps.release.outputs.exists == 'false'
+        run: rm build/upstream-sdl/android-project/gradle/wrapper/gradle-wrapper.jar
+      - uses: gradle/actions/setup-gradle@v4
+        if: steps.release.outputs.exists == 'false'
+        with:
+          gradle-version: '8.9'
+      - name: Locate Chaquopy CPython libraries
+        if: steps.release.outputs.exists == 'false'
+        run: gradle --no-daemon :app:mergeDebugNativeLibs
+      - name: Compile core Pygame extensions for Android
+        if: steps.release.outputs.exists == 'false'
+        run: |
+          python -m pip install 'setuptools==80.9.0' 'Cython==3.1.8'
+          bash scripts/build_lite_pygame_android.sh build/upstream-pygame build/upstream-cpython build/lite-sdl build/lite-pygame
+
+      - name: Package both ABIs and the corresponding source
+        if: steps.release.outputs.exists == 'false'
+        run: |
+          python scripts/package_graphics.py
+          tar --exclude=.git -czf dist/graphics-source.tar.gz \
+            scripts build.gradle settings.gradle app/build.gradle app/src/main/AndroidManifest.xml \
+            build/lite-pygame/arm64-v8a/source build/upstream-sdl build/upstream-sdl-ttf
+          (cd dist && sha256sum graphics-{arm64-v8a,x86_64}.zip graphics-source.tar.gz > SHA256SUMS)
+      - name: Publish graphics v32
+        if: steps.release.outputs.exists == 'false'
+        env:
+          GH_TOKEN: ${{ github.token }}
+        run: |
+          gh release create graphics-v32 dist/graphics-{arm64-v8a,x86_64}.zip dist/graphics-source.tar.gz dist/SHA256SUMS \
+            --target "$GITHUB_SHA" --title "ES Code Android Graphics v32" \
+            --notes "Optional Pygame/SDL2 and SDL2_ttf runtime for ES Code Lite. Includes Android ARM64 and x86_64 archives for Python 3.13 (Android API 26+), source and SHA-256 checksums."
+      - name: Verify public HTTPS downloads
+        run: |
+          base="https://github.com/$GITHUB_REPOSITORY/releases/download/graphics-v32"
+          cd "$RUNNER_TEMP"
+          curl --fail --silent --show-error --location --proto '=https' --proto-redir '=https' --retry 5 --retry-all-errors --output SHA256SUMS "$base/SHA256SUMS"
+          for name in graphics-arm64-v8a.zip graphics-x86_64.zip; do
+            curl --fail --silent --show-error --location --proto '=https' --proto-redir '=https' --retry 5 --retry-all-errors --output "$name" "$base/$name"
+          done
+          sha256sum --check --ignore-missing SHA256SUMS
