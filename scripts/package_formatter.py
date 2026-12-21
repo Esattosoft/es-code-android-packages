@@ -17,7 +17,7 @@ with ZipFile(dist / "formatter.zip", "w", ZIP_DEFLATED) as out:
     for package, version in (("autopep8", "2.3.2"), ("pycodestyle", "2.14.0")):
         with urlopen(f"https://pypi.org/pypi/{package}/{version}/json", timeout=45) as response:
             entries = json.load(response)["urls"]
-        entry = next(item for item in entries if item["filename"].endswith("-py3-none-any.whl"))
+        entry = next(item for item in entries if item["filename"].endswith("-none-any.whl") and "py3" in item["filename"].split("-")[-3].split("."))
         with urlopen(entry["url"], timeout=45) as response:
             origin = urlsplit(response.geturl())
             if origin.scheme != "https" or origin.hostname != "files.pythonhosted.org":
