@@ -1,0 +1,39 @@
+name: Publish editor formatter extension
+on:
+  push:
+    branches: [main]
+    paths:
+      - '.github/workflows/formatter.yml'
+      - 'scripts/package_formatter.py'
+      - 'scripts/prepare_editor_formatters.sh'
+  workflow_dispatch:
+permissions:
+  contents: write
+concurrency: formatter-v1
+jobs:
+  formatter:
+    runs-on: ubuntu-latest
+    timeout-minutes: 10
+    env:
+      GH_TOKEN: ${{ github.token }}
+    steps:
+      - uses: actions/checkout@v4
+        with:
+          persist-credentials: false
+      - name: Verify upstream downloads and publish
+        run: |
+          if ! gh release view formatter-v1 >/dev/null 2>&1; then
+            bash scripts/prepare_editor_formatters.sh
+            python3 scripts/package_formatter.py
+            (cd dist && sha256sum formatter.zip > SHA256SUMS)
+            gh release create formatter-v1 dist/formatter.zip dist/SHA256SUMS --target "$GITHUB_SHA" --title "ES Code Formatter v1" --notes "Portable, optional offline formatting extension. Includes Prettier, its PHP plugin, SQL Formatter, autopep8 and pycodestyle, with upstream licenses."
+          fi
+      - name: Verify public ZIP without sign-in
+        run: |
+          cd "$RUNNER_TEMP"
+          base="https://github.com/$GITHUB_REPOSITORY/releases/download/formatter-v1"
+          for file in formatter.zip SHA256SUMS; do
+            curl --fail --silent --show-error --location --proto '=https' --proto-redir '=https' --retry-all-errors --retry 4 "$base/$file" --output "$file"
+          done
+          sha256sum --check SHA256SUMS
+          unzip -t formatter.zip
