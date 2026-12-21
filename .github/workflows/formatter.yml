@@ -37,3 +37,44 @@ jobs:
           done
           sha256sum --check SHA256SUMS
           unzip -t formatter.zip
+          unzip -q formatter.zip -d formatter-smoke
+          cd formatter-smoke
+          node <<'JS'
+          const assert = require('node:assert/strict');
+          const fs = require('node:fs');
+          const vm = require('node:vm');
+          const sandbox = vm.createContext({ TextEncoder, TextDecoder, URL, URLSearchParams });
+          sandbox.window = sandbox;
+          for (const name of ['prettier', 'babel', 'estree', 'html', 'postcss', 'typescript', 'yaml', 'markdown', 'php', 'sql']) {
+            vm.runInContext(fs.readFileSync('editor-formatters/' + name + '.js', 'utf8'), sandbox);
+          }
+          (async () => {
+            const cases = [
+              ['html', '<main><p>Sample</p></main>', '\n  <p>Sample</p>\n'],
+              ['postcss', 'p{color:red}', 'color: red;'],
+              ['babel', 'const a={x:1}', 'const a = { x: 1 };'],
+              ['typescript', 'const name:string="ES"', 'const name: string = "ES";'],
+              ['json', '{"name":"ES"}', '"name": "ES"'],
+              ['yaml', 'runtime:    python', 'runtime: python'],
+              ['markdown', '# Title\n\n-   one', '- one'],
+              ['php', '<?php function a(){return 1;}', 'return 1;']
+            ];
+            for (const [parser, source, expected] of cases) {
+              const options = {parser, plugins:Object.values(sandbox.prettierPlugins), tabWidth:2};
+              if (parser === 'php') options.phpVersion = '8.4';
+              const formatted = await sandbox.prettier.format(source, options);
+              assert.ok(formatted.includes(expected) && formatted !== source, parser + ': ' + formatted);
+            }
+            assert.match(sandbox.sqlFormatter.format('select id from items', {language:'sqlite'}), /select\s+id\s+from\s+items/i);
+            console.log('Browser formatter assets passed for all nine parser families.');
+          })().catch(error => { console.error(error); process.exitCode = 1; });
+          JS
+          PYTHONPATH="$PWD/python" python3 - <<'PY'
+          import ast
+          import autopep8
+          source = "print(1+2)\n"
+          updated = autopep8.fix_code(source)
+          assert updated == "print(1 + 2)\n"
+          assert ast.dump(ast.parse(source)) == ast.dump(ast.parse(updated))
+          print("Python formatter passed.")
+          PY
