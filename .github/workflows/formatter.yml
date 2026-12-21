@@ -50,8 +50,8 @@ jobs:
           }
           (async () => {
             const cases = [
-              ['html', '<main><p>Sample</p></main>', '\n  <p>Sample</p>\n'],
-              ['postcss', 'p{color:red}', 'color: red;'],
+              ['html', '<main class = "card"><p>Sample</p></main>', 'class="card"'],
+              ['css', 'p{color:red}', 'color: red;'],
               ['babel', 'const a={x:1}', 'const a = { x: 1 };'],
               ['typescript', 'const name:string="ES"', 'const name: string = "ES";'],
               ['json', '{"name":"ES"}', '"name": "ES"'],
