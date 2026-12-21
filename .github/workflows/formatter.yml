@@ -73,8 +73,8 @@ jobs:
           import ast
           import autopep8
           source = "print(1+2)\n"
-          updated = autopep8.fix_code(source)
-          assert updated == "print(1 + 2)\n"
+          updated = autopep8.fix_code(source, options={"ignore": ["E501"]})
+          assert updated == "print(1 + 2)\n", repr(updated)
           assert ast.dump(ast.parse(source)) == ast.dump(ast.parse(updated))
           print("Python formatter passed.")
           PY
